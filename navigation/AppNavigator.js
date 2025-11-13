@@ -7,6 +7,9 @@ import Login from "../screens/Login";
 import OTPScreen from "../screens/OTPScreen";
 import OTPScreen2 from "../screens/OTPScreen2";
 import ResetPassword from "../screens/ResetPassword";
+import Notifications from "../screens/Notifications";
+import AureonChat from "../screens/AureonChat";
+import Users from "../screens/Users";
 
 import TabNavigator from "./TabNavigator";
 
@@ -25,6 +28,10 @@ export default function AppNavigator() {
       <Stack.Screen name="OTPScreen" component={OTPScreen} />
       <Stack.Screen name="OTPScreen2" component={OTPScreen2} />
       <Stack.Screen name="ResetPassword" component={ResetPassword} />
+      <Stack.Screen name="Notifications" component={Notifications} />
+      <Stack.Screen name="AureonChat" component={AureonChat} />
+      <Stack.Screen name="User" component={Users} />
+      
     </Stack.Navigator>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   Alert,
   TextInput,
   Dimensions,
+  Animated,
 } from "react-native";
 import { Picker } from "@react-native-picker/picker";
 import Ionicons from "react-native-vector-icons/Ionicons";
@@ -19,8 +20,9 @@ import * as Print from "expo-print";
 import { useNavigation } from "@react-navigation/native";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import axios from "axios";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
-const API_URL = "http://192.168.0.122:8000/api/reports/";
+const API_URL = "http://172.20.10.2:8000/api/reports/";
 
 const months = [
   "January","February","March","April","May","June","July","August","September","October","November","December",
@@ -69,21 +71,21 @@ function GenerateReportForm({ onClose, onSubmit, reportData, defaultHotel, selec
   const initialHotel = reportData?.hotel_name ?? defaultHotel ?? "Mbolo Hotel";
   const initialDate = reportData?.created_at ? new Date(reportData.created_at) : selectedDate ?? new Date();
 
-  const [hotel, setHotel] = useState(initialHotel);
-  const [date, setDate] = useState(initialDate);
-  const [showPicker, setShowPicker] = useState(false);
+  const [hotel, setHotel] = React.useState(initialHotel);
+  const [date, setDate] = React.useState(initialDate);
+  const [showPicker, setShowPicker] = React.useState(false);
 
-  const [hebergement, setHebergement] = useState(String(reportData?.montant_hebergement ?? reportData?.hebergement ?? ""));
-  const [bar, setBar] = useState(String(reportData?.montant_bar ?? reportData?.bar ?? ""));
-  const [cuisine, setCuisine] = useState(String(reportData?.montant_cuisine ?? reportData?.cuisine ?? ""));
+  const [hebergement, setHebergement] = React.useState(String(reportData?.montant_hebergement ?? reportData?.hebergement ?? ""));
+  const [bar, setBar] = React.useState(String(reportData?.montant_bar ?? reportData?.bar ?? ""));
+  const [cuisine, setCuisine] = React.useState(String(reportData?.montant_cuisine ?? reportData?.cuisine ?? ""));
 
-  const [expenses, setExpenses] = useState(
+  const [expenses, setExpenses] = React.useState(
     reportData?.expenses && reportData.expenses.length > 0
       ? reportData.expenses.map((e) => ({ id: e.id, label: e.label ?? "", amount: String(e.amount ?? "") }))
       : [Object.assign({}, EMPTY_EXPENSE)]
   );
 
-  useEffect(() => {
+  React.useEffect(() => {
     if (reportData) {
       setHotel(reportData.hotel_name ?? defaultHotel ?? "Mbolo Hotel");
       setDate(reportData.created_at ? new Date(reportData.created_at) : selectedDate ?? new Date());
@@ -296,6 +298,8 @@ function GenerateReportForm({ onClose, onSubmit, reportData, defaultHotel, selec
   );
 }
 
+const { height: SCREEN_HEIGHT } = Dimensions.get("window");
+
 const Home = () => {
   const navigation = useNavigation();
 
@@ -313,6 +317,13 @@ const Home = () => {
   const [expenses, setExpenses] = useState([Object.assign({}, EMPTY_EXPENSE)]);
   const [updateMode, setUpdateMode] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const [welcomeVisible, setWelcomeVisible] = useState(false);
+  const progress = useRef(new Animated.Value(1)).current;
+  const welcomeTimer = useRef(null);
+
+  const [username, setUsername] = useState("");
+  const [role, setRole] = useState("");
 
   const displayMontantH = displayReport ? toNumber(displayReport.montant_hebergement ?? displayReport.hebergement ?? 0) : toNumber(room);
   const displayMontantB = displayReport ? toNumber(displayReport.montant_bar ?? displayReport.bar ?? 0) : toNumber(bar);
@@ -562,18 +573,81 @@ const Home = () => {
     }
   };
 
+  // Load user info from AsyncStorage and show welcome message once
+  useEffect(() => {
+    const loadUser = async () => {
+      try {
+        const userStr = await AsyncStorage.getItem("user");
+        if (userStr) {
+          const userObj = JSON.parse(userStr);
+          const uname = userObj.username || "";
+          const urole = userObj.role || "";
+          setUsername(uname);
+          setRole(urole);
+
+          const welcomeShownFlag = await AsyncStorage.getItem("welcomeShown");
+          if (!welcomeShownFlag) {
+            setWelcomeVisible(true);
+            progress.setValue(1);
+            // Start a 4 second timer for welcome message and progress bar
+            welcomeTimer.current = setTimeout(() => {
+              setWelcomeVisible(false);
+              AsyncStorage.setItem("welcomeShown", "true");
+            }, 4000);
+
+            Animated.timing(progress, {
+              toValue: 0,
+              duration: 4000,
+              useNativeDriver: false,
+            }).start();
+          }
+        }
+      } catch (e) {
+        // fail silently
+      }
+    };
+    loadUser();
+
+    return () => {
+      if (welcomeTimer.current) clearTimeout(welcomeTimer.current);
+    };
+  }, []);
+
   useEffect(() => {
     fetchReport();
   }, [date, activeTab]);
+
+  // Compose header text with role and username
+  const headerText = (() => {
+    if (!role || !username) return "Accountant Aureon";
+    const lowerRole = role.toLowerCase();
+    if (lowerRole === "accountant" || lowerRole === "director") {
+      return `${role.charAt(0).toUpperCase() + role.slice(1).toLowerCase()} ${username}`;
+    }
+    if (lowerRole === "admin") {
+      return `Admin ${username}`;
+    }
+    return `${role} ${username}`;
+  })();
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.headerText}>Accountant Aureon</Text>
+          <Text style={styles.headerText}>{headerText}</Text>
 
           <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <TouchableOpacity
+              style={{
+                padding: 8,
+                borderRadius: 10,
+              }}
+              onPress={() => navigation.navigate("AureonChat")}
+            >
+              <Ionicons name="chatbubble-ellipses-outline" size={22} color="#E6C367" />
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={styles.notificationButton}
               onPress={() => {
@@ -606,6 +680,29 @@ const Home = () => {
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* Professional Welcome message with static opacity and 4s progress bar */}
+        {welcomeVisible && (
+          <View style={styles.welcomeContainerStatic}>
+            <Text style={styles.welcomeTextStatic}>
+              Welcome back to Aureon Accounting System, {username}.
+            </Text>
+            <View style={styles.progressBarBackgroundStatic}>
+              <Animated.View
+                style={[
+                  styles.progressBarForegroundStatic,
+                  {
+                    width: progress.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: ["0%", "100%"],
+                      extrapolate: "clamp",
+                    }),
+                  },
+                ]}
+              />
+            </View>
+          </View>
+        )}
 
         {/* Net Amount Card */}
         <View style={[styles.cardLarge, { padding: 16 }]}>
@@ -741,8 +838,6 @@ const Home = () => {
     </SafeAreaView>
   );
 };
-
-const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: "#001F60" },
@@ -1071,6 +1166,42 @@ const styles = StyleSheet.create({
     color: "#fff",
     fontSize: 10,
     fontWeight: "bold",
+  },
+
+  welcomeContainerStatic: {
+    position: "absolute",
+    top: 60,
+    left: 20,
+    right: 20,
+    backgroundColor: "#000",
+    borderRadius: 12,
+    padding: 14,
+    alignItems: "center",
+    zIndex: 9999,
+    shadowColor: "#000",
+    shadowOpacity: 0.9,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 10,
+  },
+  welcomeTextStatic: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#fff",
+    marginBottom: 10,
+    textAlign: "center",
+  },
+  progressBarBackgroundStatic: {
+    width: "100%",
+    height: 6,
+    backgroundColor: "#fff",
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  progressBarForegroundStatic: {
+    height: 6,
+    backgroundColor: "#000",
+    borderRadius: 3,
   },
 });
 

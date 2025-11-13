@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -9,134 +9,374 @@ import {
   SafeAreaView,
   Modal,
   TextInput,
+  Image,
   Alert,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Picker } from "@react-native-picker/picker";
 import { useNavigation } from "@react-navigation/native";
+import axios from "axios";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as ImagePicker from "expo-image-picker";
 
 export default function Users() {
   const navigation = useNavigation();
+  const [users, setUsers] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
-  const [modalVisible, setModalVisible] = useState(false);
-
-  const [updateModalVisible, setUpdateModalVisible] = useState(false);
-  const [userToUpdate, setUserToUpdate] = useState(null);
-
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [requestModalVisible, setRequestModalVisible] = useState(false);
-
+  const [requests, setRequests] = useState([]);
+  const [ellipsisModalVisible, setEllipsisModalVisible] = useState(false);
   const [addUserModalVisible, setAddUserModalVisible] = useState(false);
+  const [updateModalVisible, setUpdateModalVisible] = useState(false);
+  const [confirmDeleteVisible, setConfirmDeleteVisible] = useState(false);
+  const [confirmSuspendVisible, setConfirmSuspendVisible] = useState(false);
 
   const [newUser, setNewUser] = useState({
-    name: "",
+    username: "",
     email: "",
-    role: "Accountant",
     phone: "",
+    role: "accountant",
+    status: "active",
     password: "",
-    confirmPassword: "",
+    profile_picture: null,
   });
 
-  const [users] = useState([
-    { id: "1", name: "John Doe", role: "Admin", status: "Active", email: "john@example.com", phone: "+237 670000000", password: "123456" },
-    { id: "2", name: "Jane Smith", role: "Accountant", status: "Inactive", email: "jane@example.com", phone: "+237 680000000", password: "123456" },
-    { id: "3", name: "Michael Johnson", role: "Director", status: "Active", email: "michael@example.com", phone: "+237 690000000", password: "123456" },
-  ]);
+  const BASE_URL = "http://172.20.10.2:8000/api";
+  const API_BASE = "http://172.20.10.2:8000/api/auth";
 
-  const [requests, setRequests] = useState([
-    { id: "r1", title: "Switch Account", message: "John Doe requested to switch to Director", timestamp: "2025-10-07 10:15", status: "Pending" },
-    { id: "r2", title: "Switch Account", message: "Jane Smith requested to switch to Director", timestamp: "2025-10-06 16:42", status: "Pending" },
-  ]);
+  // ─── Fetch Users ─────────────────────────────
+  const fetchUsers = async () => {
+    try {
+      const token = await AsyncStorage.getItem("access_token");
+      if (!token) return Alert.alert("Error", "No token found! Login again.");
+
+      const res = await axios.get(`${API_BASE}/users/`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      setUsers(res.data);
+    } catch (err) {
+      console.log("Fetch Users Error:", err.response?.data || err);
+      Alert.alert("Error", "Failed to fetch users");
+    }
+  };
+
+  const getToken = async () => await AsyncStorage.getItem("access_token");
+
+  // ─── Pick Profile Image ─────────────────────────────
+  const pickImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted)
+      return alert("Permission to access gallery is required!");
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+
+    if (!result.canceled) {
+      const uri = result.assets[0].uri;
+      if (selectedUser)
+        setSelectedUser({ ...selectedUser, profile_picture: uri });
+      else setNewUser({ ...newUser, profile_picture: uri });
+    }
+  };
+
+  // ─── Save User (Add or Update) ─────────────────────────────
+  const handleSaveUser = async () => {
+    try {
+      const token = await getToken();
+      if (!token) return Alert.alert("Error", "No token found! Login again.");
+
+      const formData = new FormData();
+      formData.append(
+        "username",
+        selectedUser ? selectedUser.username : newUser.username
+      );
+      formData.append(
+        "email",
+        selectedUser ? selectedUser.email : newUser.email
+      );
+      formData.append(
+        "phone",
+        selectedUser ? selectedUser.phone : newUser.phone
+      );
+      formData.append(
+        "role",
+        selectedUser ? selectedUser.role : newUser.role
+      );
+      if (!selectedUser) formData.append("password", newUser.password);
+
+      const profileUri = selectedUser
+        ? selectedUser.profile_picture
+        : newUser.profile_picture;
+
+      if (profileUri && !profileUri.startsWith("http")) {
+        const filename = profileUri.split("/").pop();
+        const match = /\.(\w+)$/.exec(filename);
+        const type = match ? `image/${match[1]}` : "image/jpeg";
+        formData.append("profile_picture", {
+          uri: profileUri,
+          name: filename,
+          type,
+        });
+      }
+
+      if (selectedUser) {
+        await axios.patch(`${API_BASE}/users/${selectedUser.id}/`, formData, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "multipart/form-data",
+          },
+        });
+        Alert.alert("Success", "User updated successfully!");
+      } else {
+        await axios.post(`${API_BASE}/register/`, formData, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "multipart/form-data",
+          },
+        });
+        Alert.alert("Success", "User added successfully!");
+      }
+
+      setUpdateModalVisible(false);
+      setAddUserModalVisible(false);
+      setSelectedUser(null);
+      setNewUser({
+        username: "",
+        email: "",
+        phone: "",
+        role: "accountant",
+        status: "active",
+        password: "",
+        profile_picture: null,
+      });
+      fetchUsers();
+    } catch (err) {
+      console.log("Save Error:", err.response?.data || err);
+      Alert.alert("Error", "Failed to save user");
+    }
+  };
+
+  // ─── Delete User ─────────────────────────────
+  const handleDeleteUser = async () => {
+    try {
+      const token = await getToken();
+      await axios.delete(`${API_BASE}/users/${selectedUser.id}/`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setConfirmDeleteVisible(false);
+      setEllipsisModalVisible(false);
+      fetchUsers();
+    } catch (err) {
+      console.log("Delete Error:", err.response?.data || err);
+      Alert.alert("Error", "Failed to delete user");
+    }
+  };
+
+  // ─── Suspend User ─────────────────────────────
+const handleSuspendUser = async () => {
+  try {
+    const token = await getToken();
+
+    const formData = new FormData();
+    formData.append("username", selectedUser.username);
+    formData.append("email", selectedUser.email);
+    formData.append("phone", selectedUser.phone);
+    formData.append("role", selectedUser.role);
+    formData.append("status", "suspended");
+
+    // Include profile picture only if it exists
+    if (selectedUser.profile_picture && !selectedUser.profile_picture.startsWith("http")) {
+      const uri = selectedUser.profile_picture;
+      const filename = uri.split("/").pop();
+      const match = /\.(\w+)$/.exec(filename);
+      const type = match ? `image/${match[1]}` : "image/jpeg";
+      formData.append("profile_picture", {
+        uri,
+        name: filename,
+        type,
+      });
+    }
+
+    await axios.patch(`${API_BASE}/users/${selectedUser.id}/`, formData, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "multipart/form-data",
+      },
+    });
+
+    setConfirmSuspendVisible(false);
+    setEllipsisModalVisible(false);
+    fetchUsers();
+    Alert.alert("Success", `${selectedUser.username} has been suspended.`);
+  } catch (err) {
+    console.log("Suspend Error:", err.response?.data || err);
+    Alert.alert("Error", "Failed to suspend user");
+  }
+};
+
+
+  useEffect(() => {
+    fetchUsers();
+    fetchRequests();
+
+  // Poll every 5 seconds (5000ms)
+  const interval = setInterval(() => {
+    fetchRequests(); // fetch new switch requests
+    fetchUsers();    // optional: refresh users list too
+  }, 5000);
+
+  // Cleanup interval on unmount
+  return () => clearInterval(interval);
+
+  }, []);
+
+  // ─── Fetch Switch Requests ─────────────────────────────
+    const fetchRequests = async () => {
+      try {
+        const token = await AsyncStorage.getItem("access_token");
+        if (!token) return;
+  
+        const res = await axios.get(
+          `${BASE_URL}/switch-requests/all/`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+  
+        const formatted = res.data.map((r) => ({
+          id: r.id.toString(),
+          title: "Switch Account",
+          message: `${r.user_name} requested to switch to ${r.requested_role}`,
+          timestamp: new Date(r.created_at).toLocaleString(),
+          status: r.status.charAt(0).toUpperCase() + r.status.slice(1),
+        }));
+  
+        setRequests(formatted);
+      } catch (err) {
+        console.log("Fetch Requests Error:", err.response?.data || err);
+      }
+    };
+  
+     // ✅ NEW: Delete a resolved or ignored request
+    const handleDeleteRequest = async (id) => {
+      try {
+        const token = await AsyncStorage.getItem("access_token");
+        await axios.delete(
+          `${BASE_URL}/switch-requests/delete/${id}/`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+        fetchRequests();
+      } catch (err) {
+        console.log("Delete Request Error:", err.response?.data || err);
+      }
+    };
+  
+    // ─── Resolve / Ignore Requests ─────────────────────────────
+    const handleResolveRequest = async (id) => {
+      try {
+        const token = await AsyncStorage.getItem("access_token");
+        await axios.put(
+          `${BASE_URL}/switch-requests/resolve/${id}/`,
+          {},
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        setRequestModalVisible(false);
+        fetchRequests();
+      } catch (err) {
+        console.log("Resolve Request Error:", err.response?.data || err);
+      }
+    };
+  
+    const handleIgnoreRequest = async (id) => {
+      try {
+        const token = await AsyncStorage.getItem("access_token");
+        await axios.put(
+          `${BASE_URL}/switch-requests/ignore/${id}/`,
+          {},
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        setRequestModalVisible(false);
+        fetchRequests();
+      } catch (err) {
+        console.log("Ignore Request Error:", err.response?.data || err);
+      }
+    };
+
+  // ─── Render Request Item ─────────────────────────────
+    const renderRequestItem = ({ item }) => (
+      <View style={styles.notificationItem}>
+        <TouchableOpacity
+          style={styles.notificationTextContainer}
+          onPress={() => {
+            if (item.status === "Pending") {
+              setSelectedRequest(item);
+              setRequestModalVisible(true);
+            }
+          }}
+        >
+          <Text style={styles.notificationTitle}>{item.title}</Text>
+          <Text style={styles.notificationMessage} numberOfLines={1}>
+            {item.message}
+          </Text>
+  
+          <Text
+            style={[
+              styles.requestStatus,
+              item.status === "Resolved"
+                ? styles.resolved
+                : item.status === "Ignored"
+                ? styles.ignored
+                : styles.pending,
+            ]}
+          >
+            {item.status}
+          </Text>
+          <Text style={styles.notificationTimestamp}>{item.timestamp}</Text>
+        </TouchableOpacity>
+  
+        {/* ✅ If pending → the 3 dots menu
+            ✅ If resolved/ignored → trash can */}
+        {item.status === "Pending" ? (
+          <TouchableOpacity onPress={() => {
+            setSelectedRequest(item);
+            setRequestModalVisible(true);
+          }}>
+            <Ionicons name="ellipsis-vertical" size={20} color="#E6C367" />
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity onPress={() => handleDeleteRequest(item.id)}>
+            <Ionicons name="trash-outline" size={22} color="#FF4D4D" />
+          </TouchableOpacity>
+        )}
+      </View>
+    );
 
   const totalUsers = users.length;
-  const activeUsers = users.filter(u => u.status === "Active").length;
-  const inactiveUsers = totalUsers - activeUsers;
-
-  const handleAddUser = () => {
-    if (!newUser.name || !newUser.email || !newUser.phone || !newUser.password || !newUser.confirmPassword) {
-      Alert.alert("Error", "Please fill in all fields");
-      return;
-    }
-    if (newUser.password !== newUser.confirmPassword) {
-      Alert.alert("Error", "Passwords do not match");
-      return;
-    }
-    Alert.alert("Success", "User added successfully!");
-    setAddUserModalVisible(false);
-    setNewUser({ name: "", email: "", role: "Accountant", phone: "", password: "", confirmPassword: "" });
-  };
-
-  const handleResolveRequest = (requestId) => {
-    setRequests((prev) =>
-      prev.map((req) => (req.id === requestId ? { ...req, status: "Resolved" } : req))
-    );
-    setRequestModalVisible(false);
-  };
-
-  const handleIgnoreRequest = (requestId) => {
-    setRequests((prev) =>
-      prev.map((req) => (req.id === requestId ? { ...req, status: "Ignored" } : req))
-    );
-    setRequestModalVisible(false);
-  };
-
-  const handleSaveUser = () => {
-    Alert.alert("Success", "Changes saved successfully!");
-    setUpdateModalVisible(false);
-  };
-
-  const renderUserRow = ({ item }) => (
-    <View style={styles.tableRow}>
-      <Text style={[styles.tableCell, styles.nameCell]} numberOfLines={1}>{item.name}</Text>
-      <Text style={[styles.tableCell, styles.roleCell]}>{item.role}</Text>
-      <Text style={[styles.tableCell, styles.statusCell, item.status === "Active" ? styles.activeStatus : styles.inactiveStatus]}>
-        {item.status}
-      </Text>
-      <TouchableOpacity
-        style={styles.manageButton}
-        onPress={() => {
-          setSelectedUser(item);
-          setModalVisible(true);
-        }}
-      >
-        <Ionicons name="ellipsis-vertical" size={18} color="#E6C367" />
-      </TouchableOpacity>
-    </View>
-  );
-
-  const renderRequestItem = ({ item }) => (
-    <TouchableOpacity
-      style={styles.notificationItem}
-      onPress={() => {
-        setSelectedRequest(item);
-        setRequestModalVisible(true);
-      }}
-    >
-      <View style={styles.notificationTextContainer}>
-        <Text style={styles.notificationTitle}>{item.title}</Text>
-        <Text style={styles.notificationMessage} numberOfLines={1}>{item.message}</Text>
-        <Text style={[styles.requestStatus, item.status === "Resolved" ? styles.resolved : item.status === "Ignored" ? styles.ignored : styles.pending]}>
-          {item.status}
-        </Text>
-        <Text style={styles.notificationTimestamp}>{item.timestamp}</Text>
-      </View>
-      <Ionicons name="ellipsis-vertical" size={20} color="#E6C367" />
-    </TouchableOpacity>
-  );
+  const activeUsers = users.filter((u) => u.status === "active").length;
+  const inactiveUsers = users.filter((u) => u.status !== "active").length;
 
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContainer}>
+        {/* Header */}
         <View style={styles.headerContainer}>
           <Text style={styles.headerTitle}>Users Management</Text>
           <TouchableOpacity
             style={styles.settingsIcon}
-            onPress={() => navigation.navigate("Settings")} // 👈 Navigate to settings page
+            onPress={() => navigation.navigate("Settings")}
           >
             <Ionicons name="settings-outline" size={24} color="#E6C367" />
           </TouchableOpacity>
         </View>
-
 
         {/* Cards */}
         <View style={styles.cardFullWidth}>
@@ -158,12 +398,24 @@ export default function Users() {
           </View>
         </View>
 
-        {/* Manage Users Header with Add User Button */}
+        {/* Manage Users Header */}
         <View style={styles.manageHeader}>
           <Text style={styles.manageTitle}>Manage Users</Text>
           <TouchableOpacity
             style={styles.addUserButton}
-            onPress={() => setAddUserModalVisible(true)}
+            onPress={() => {
+              setSelectedUser(null);
+              setNewUser({
+                username: "",
+                email: "",
+                phone: "",
+                role: "accountant",
+                status: "active",
+                password: "",
+                profile_picture: null,
+              });
+              setAddUserModalVisible(true);
+            }}
           >
             <Text style={styles.addUserButtonText}>+ Add User</Text>
           </TouchableOpacity>
@@ -174,61 +426,207 @@ export default function Users() {
           <View style={styles.tableHeader}>
             <Text style={[styles.tableHeaderText, styles.nameCell]}>Name</Text>
             <Text style={[styles.tableHeaderText, styles.roleCell]}>Role</Text>
-            <Text style={[styles.tableHeaderText, styles.statusCell]}>Status</Text>
+            <Text style={[styles.tableHeaderText, styles.statusCell]}>
+              Status
+            </Text>
             <Text style={[styles.tableHeaderText, styles.actionCell]}></Text>
           </View>
+
           <FlatList
             data={users}
-            renderItem={renderUserRow}
-            keyExtractor={(item) => item.id}
+            keyExtractor={(item) => item.id.toString()}
+            renderItem={({ item }) => (
+              <View style={styles.tableRow}>
+                {/* Profile + Name */}
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    flex: 2,
+                  }}
+                >
+                  <Image
+                    source={
+                      item.profile_picture
+                        ? { uri: item.profile_picture }
+                        : require("../../aureon/assets/images/icon.png")
+                    }
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 16,
+                      marginRight: 8,
+                    }}
+                  />
+                  <Text style={[styles.tableCell, styles.nameCell]}>
+                    {item.username}
+                  </Text>
+                </View>
+
+                <Text style={[styles.tableCell, styles.roleCell]}>
+                  {item.role}
+                </Text>
+
+                <Text
+                  style={[
+                    styles.tableCell,
+                    styles.statusCell,
+                    item.status === "active"
+                      ? styles.activeStatus
+                      : styles.inactiveStatus,
+                  ]}
+                >
+                  {item.status}
+                </Text>
+
+                <TouchableOpacity
+                  style={styles.manageButton}
+                  onPress={() => {
+                    setSelectedUser(item);
+                    setEllipsisModalVisible(true);
+                  }}
+                >
+                  <Ionicons
+                    name="ellipsis-vertical"
+                    size={18}
+                    color="#E6C367"
+                  />
+                </TouchableOpacity>
+              </View>
+            )}
             scrollEnabled={false}
           />
         </View>
+      {/* Manage Requests */}
+          <Text style={styles.manageTitle}>Manage Requests</Text>
+          <FlatList
+            data={requests}
+            renderItem={renderRequestItem}
+            keyExtractor={(item) => item.id}
+            scrollEnabled={false}
+            style={styles.requestsList}
+          />
+    </ScrollView>
+  
+        {/* Request Modal */}
+        <Modal transparent visible={requestModalVisible} animationType="fade">
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContent}>
+              <TouchableOpacity
+                style={styles.modalCloseIcon}
+                onPress={() => setRequestModalVisible(false)}
+              >
+                <Ionicons name="close" size={22} color="#FFF" />
+              </TouchableOpacity>
+              {selectedRequest && (
+                <>
+                  <Text style={styles.modalName}>{selectedRequest.title}</Text>
+                  <Text style={styles.modalInfo}>{selectedRequest.message}</Text>
+                  <View style={styles.modalActions}>
+                    <TouchableOpacity
+                      style={[styles.modalButton, styles.updateBtn]}
+                      onPress={() => handleResolveRequest(selectedRequest.id)}
+                    >
+                      <Ionicons name="checkmark-done-outline" size={18} color="#FFF" />
+                      <Text style={styles.modalBtnText}>Resolve</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.modalButton, styles.deleteBtn]}
+                      onPress={() => handleIgnoreRequest(selectedRequest.id)}
+                    >
+                      <Ionicons name="close-circle-outline" size={18} color="#FFF" />
+                      <Text style={styles.modalBtnText}>Ignore</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
+            </View>
+          </View>
+        </Modal>
 
-        {/* Manage Requests */}
-        <Text style={styles.manageTitle}>Manage Requests</Text>
-        <FlatList
-          data={requests}
-          renderItem={renderRequestItem}
-          keyExtractor={(item) => item.id}
-          scrollEnabled={false}
-          style={styles.requestsList}
-        />
-      </ScrollView>
-
-      {/* User Modal */}
-      <Modal transparent visible={modalVisible} animationType="fade">
+      {/* ───────── Ellipsis Modal ───────── */}
+      <Modal transparent visible={ellipsisModalVisible} animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <TouchableOpacity
               style={styles.modalCloseIcon}
-              onPress={() => setModalVisible(false)}
+              onPress={() => setEllipsisModalVisible(false)}
             >
               <Ionicons name="close" size={22} color="#FFF" />
             </TouchableOpacity>
+
             {selectedUser && (
               <>
-                <Ionicons name="person-circle-outline" size={55} color="#E6C367" style={styles.modalAvatar} />
-                <Text style={styles.modalName}>{selectedUser.name}</Text>
-                <View style={styles.infoRow}><Text style={styles.infoLabel}>Email:</Text><Text style={styles.infoValue}>{selectedUser.email}</Text></View>
-                <View style={styles.infoRow}><Text style={styles.infoLabel}>Phone:</Text><Text style={styles.infoValue}>{selectedUser.phone}</Text></View>
-                <View style={styles.infoRow}><Text style={styles.infoLabel}>Role:</Text><Text style={styles.infoValue}>{selectedUser.role}</Text></View>
-                <View style={styles.infoRow}><Text style={styles.infoLabel}>Status:</Text><Text style={[styles.infoValue, selectedUser.status === "Active" ? styles.activeStatus : styles.inactiveStatus]}>{selectedUser.status}</Text></View>
+                {/* Profile picture */}
+                <Image
+                  source={
+                    selectedUser.profile_picture
+                      ? { uri: selectedUser.profile_picture }
+                      : require("../../aureon/assets/images/icon.png")
+                  }
+                  style={{
+                    width: 80,
+                    height: 80,
+                    borderRadius: 40,
+                    alignSelf: "center",
+                    marginBottom: 10,
+                    borderWidth: 2,
+                    borderColor: "#E6C367",
+                  }}
+                />
+
+                <Text style={styles.modalName}>{selectedUser.username}</Text>
+
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Email:</Text>
+                  <Text style={styles.infoValue}>{selectedUser.email}</Text>
+                </View>
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Phone:</Text>
+                  <Text style={styles.infoValue}>{selectedUser.phone}</Text>
+                </View>
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Role:</Text>
+                  <Text style={styles.infoValue}>{selectedUser.role}</Text>
+                </View>
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Status:</Text>
+                  <Text
+                    style={[
+                      styles.infoValue,
+                      selectedUser.status === "active"
+                        ? styles.activeStatus
+                        : styles.inactiveStatus,
+                    ]}
+                  >
+                    {selectedUser.status}
+                  </Text>
+                </View>
+
                 <View style={styles.modalActions}>
-                  <TouchableOpacity style={[styles.modalButton, styles.deleteBtn]}>
+                  <TouchableOpacity
+                    style={[styles.modalButton, styles.deleteBtn]}
+                    onPress={() => setConfirmDeleteVisible(true)}
+                  >
                     <Ionicons name="trash-outline" size={18} color="#FFF" />
                     <Text style={styles.modalBtnText}>Delete</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.modalButton, styles.suspendBtn]}>
-                    <Ionicons name="pause-circle-outline" size={18} color="#FFF" />
+                  <TouchableOpacity
+                    style={[styles.modalButton, styles.suspendBtn]}
+                    onPress={() => setConfirmSuspendVisible(true)}
+                  >
+                    <Ionicons
+                      name="pause-circle-outline"
+                      size={18}
+                      color="#FFF"
+                    />
                     <Text style={styles.modalBtnText}>Suspend</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.modalButton, styles.updateBtn]}
                     onPress={() => {
-                      setUserToUpdate(selectedUser);
-                      setModalVisible(false);
                       setUpdateModalVisible(true);
+                      setEllipsisModalVisible(false);
                     }}
                   >
                     <Ionicons name="create-outline" size={18} color="#FFF" />
@@ -241,160 +639,195 @@ export default function Users() {
         </View>
       </Modal>
 
-      {/* Update User Modal */}
-      <Modal transparent visible={updateModalVisible} animationType="slide">
+      {/* ───────── Add / Update User Modal ───────── */}
+      <Modal
+        transparent
+        visible={updateModalVisible || addUserModalVisible}
+        animationType="slide"
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <TouchableOpacity
               style={styles.modalCloseIcon}
-              onPress={() => setUpdateModalVisible(false)}
+              onPress={() => {
+                setUpdateModalVisible(false);
+                setAddUserModalVisible(false);
+              }}
             >
               <Ionicons name="close" size={22} color="#FFF" />
             </TouchableOpacity>
-            {userToUpdate && (
-              <>
-                <Text style={styles.modalName}>Update User</Text>
-                <TextInput
-                  style={styles.input}
-                  value={userToUpdate.name}
-                  onChangeText={(text) => setUserToUpdate({ ...userToUpdate, name: text })}
-                />
-                <TextInput
-                  style={styles.input}
-                  value={userToUpdate.email}
-                  onChangeText={(text) => setUserToUpdate({ ...userToUpdate, email: text })}
-                />
-                <TextInput
-                  style={styles.input}
-                  value={userToUpdate.phone}
-                  onChangeText={(text) => setUserToUpdate({ ...userToUpdate, phone: text })}
-                />
-                <View style={styles.pickerContainer}>
-                  <Picker
-                    selectedValue={userToUpdate.role}
-                    onValueChange={(value) => setUserToUpdate({ ...userToUpdate, role: value })}
-                    dropdownIconColor="#E6C367"
-                    style={styles.picker}
-                  >
-                    <Picker.Item label="Accountant" value="Accountant" />
-                    <Picker.Item label="Director" value="Director" />
-                    <Picker.Item label="Admin" value="Admin" />
-                  </Picker>
-                </View>
-                <TextInput
-                  style={styles.input}
-                  value={userToUpdate.password}
-                  secureTextEntry
-                  onChangeText={(text) => setUserToUpdate({ ...userToUpdate, password: text })}
-                />
-                <TouchableOpacity style={styles.submitButton} onPress={handleSaveUser}>
-                  <Text style={styles.submitButtonText}>Save</Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
-        </View>
-      </Modal>
 
-      {/* Request Modal */}
-      <Modal transparent visible={requestModalVisible} animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <TouchableOpacity
-              style={styles.modalCloseIcon}
-              onPress={() => setRequestModalVisible(false)}
-            >
-              <Ionicons name="close" size={22} color="#FFF" />
-            </TouchableOpacity>
-            {selectedRequest && (
-              <>
-                <Text style={styles.modalName}>{selectedRequest.title}</Text>
-                <Text style={styles.modalInfo}>{selectedRequest.message}</Text>
-                <View style={styles.modalActions}>
-                  <TouchableOpacity
-                    style={[styles.modalButton, styles.updateBtn]}
-                    onPress={() => handleResolveRequest(selectedRequest.id)}
-                  >
-                    <Ionicons name="checkmark-done-outline" size={18} color="#FFF" />
-                    <Text style={styles.modalBtnText}>Resolve</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.modalButton, styles.deleteBtn]}
-                    onPress={() => handleIgnoreRequest(selectedRequest.id)}
-                  >
-                    <Ionicons name="close-circle-outline" size={18} color="#FFF" />
-                    <Text style={styles.modalBtnText}>Ignore</Text>
-                  </TouchableOpacity>
-                </View>
-              </>
-            )}
-          </View>
-        </View>
-      </Modal>
+            <Text style={styles.modalName}>
+              {selectedUser ? "Update User" : "Add New User"}
+            </Text>
 
-      {/* Add User Modal */}
-      <Modal transparent visible={addUserModalVisible} animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+            {/* Profile Picker */}
             <TouchableOpacity
-              style={styles.modalCloseIcon}
-              onPress={() => setAddUserModalVisible(false)}
+              onPress={pickImage}
+              style={{ alignSelf: "center", marginBottom: 12 }}
             >
-              <Ionicons name="close" size={22} color="#FFF" />
+              <Image
+                source={
+                  selectedUser
+                    ? selectedUser.profile_picture
+                      ? { uri: selectedUser.profile_picture }
+                      : require("../../aureon/assets/images/icon.png")
+                    : newUser.profile_picture
+                    ? { uri: newUser.profile_picture }
+                    : require("../../aureon/assets/images/icon.png")
+                }
+                style={{
+                  width: 80,
+                  height: 80,
+                  borderRadius: 40,
+                  borderWidth: 2,
+                  borderColor: "#E6C367",
+                }}
+              />
+              <View
+                style={{
+                  position: "absolute",
+                  bottom: 0,
+                  right: 0,
+                  backgroundColor: "#E6C367",
+                  borderRadius: 12,
+                  width: 24,
+                  height: 24,
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}
+              >
+                <Ionicons name="camera" size={16} color="#001F60" />
+              </View>
             </TouchableOpacity>
-            <Text style={styles.modalName}>Add New User</Text>
+
             <TextInput
               style={styles.input}
-              placeholder="Name"
+              value={selectedUser ? selectedUser.username : newUser.username}
+              placeholder="Username"
               placeholderTextColor="#ccc"
-              value={newUser.name}
-              onChangeText={(text) => setNewUser({ ...newUser, name: text })}
+              onChangeText={(text) =>
+                selectedUser
+                  ? setSelectedUser({ ...selectedUser, username: text })
+                  : setNewUser({ ...newUser, username: text })
+              }
             />
+
             <TextInput
-              style={styles.input}
+              style={[styles.input, { opacity: selectedUser ? 0.6 : 1 }]}
+              value={selectedUser ? selectedUser.email : newUser.email}
               placeholder="Email"
               placeholderTextColor="#ccc"
-              value={newUser.email}
-              onChangeText={(text) => setNewUser({ ...newUser, email: text })}
+              editable={!selectedUser}
+              onChangeText={(text) =>
+                selectedUser
+                  ? setSelectedUser({ ...selectedUser, email: text })
+                  : setNewUser({ ...newUser, email: text })
+              }
             />
+
             <TextInput
               style={styles.input}
+              value={selectedUser ? selectedUser.phone : newUser.phone}
               placeholder="Phone"
               placeholderTextColor="#ccc"
-              value={newUser.phone}
-              onChangeText={(text) => setNewUser({ ...newUser, phone: text })}
+              onChangeText={(text) =>
+                selectedUser
+                  ? setSelectedUser({ ...selectedUser, phone: text })
+                  : setNewUser({ ...newUser, phone: text })
+              }
             />
+
             <View style={styles.pickerContainer}>
               <Picker
-                selectedValue={newUser.role}
-                onValueChange={(value) => setNewUser({ ...newUser, role: value })}
+                selectedValue={selectedUser ? selectedUser.role : newUser.role}
+                onValueChange={(value) =>
+                  selectedUser
+                    ? setSelectedUser({ ...selectedUser, role: value })
+                    : setNewUser({ ...newUser, role: value })
+                }
                 dropdownIconColor="#E6C367"
                 style={styles.picker}
               >
-                <Picker.Item label="Accountant" value="Accountant" />
-                <Picker.Item label="Director" value="Director" />
-                <Picker.Item label="Admin" value="Admin" />
+                <Picker.Item label="Accountant" value="accountant" />
+                <Picker.Item label="Director" value="director" />
+                <Picker.Item label="Admin" value="admin" />
               </Picker>
             </View>
-            <TextInput
-              style={styles.input}
-              placeholder="Password"
-              placeholderTextColor="#ccc"
-              secureTextEntry
-              value={newUser.password}
-              onChangeText={(text) => setNewUser({ ...newUser, password: text })}
-            />
-            <TextInput
-              style={styles.input}
-              placeholder="Confirm Password"
-              placeholderTextColor="#ccc"
-              secureTextEntry
-              value={newUser.confirmPassword}
-              onChangeText={(text) => setNewUser({ ...newUser, confirmPassword: text })}
-            />
-            <TouchableOpacity style={styles.submitButton} onPress={handleAddUser}>
-              <Text style={styles.submitButtonText}>Submit</Text>
+
+            {!selectedUser && (
+              <TextInput
+                style={styles.input}
+                value={newUser.password}
+                placeholder="Password"
+                placeholderTextColor="#ccc"
+                secureTextEntry
+                onChangeText={(text) =>
+                  setNewUser({ ...newUser, password: text })
+                }
+              />
+            )}
+
+            <TouchableOpacity
+              style={styles.submitButton}
+              onPress={handleSaveUser}
+            >
+              <Text style={styles.submitButtonText}>
+                {selectedUser ? "Update" : "Submit"}
+              </Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Confirm Delete */}
+      <Modal transparent visible={confirmDeleteVisible} animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalName}>Confirm Delete</Text>
+            <Text style={{ color: "#FFF", marginBottom: 10 }}>
+              Are you sure you want to delete {selectedUser?.username}?
+            </Text>
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.deleteBtn]}
+                onPress={handleDeleteUser}
+              >
+                <Text style={styles.modalBtnText}>Yes</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.updateBtn]}
+                onPress={() => setConfirmDeleteVisible(false)}
+              >
+                <Text style={styles.modalBtnText}>No</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Confirm Suspend */}
+      <Modal transparent visible={confirmSuspendVisible} animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalName}>Confirm Suspend</Text>
+            <Text style={{ color: "#FFF", marginBottom: 10 }}>
+              Are you sure you want to suspend {selectedUser?.username}?
+            </Text>
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.suspendBtn]}
+                onPress={handleSuspendUser}
+              >
+                <Text style={styles.modalBtnText}>Yes</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.updateBtn]}
+                onPress={() => setConfirmSuspendVisible(false)}
+              >
+                <Text style={styles.modalBtnText}>No</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -402,249 +835,181 @@ export default function Users() {
   );
 }
 
-    const styles = StyleSheet.create({
-          container: { flex: 1, backgroundColor: "#001F60" },
-          scrollContainer: { padding: 16, paddingBottom: 40 },
-          headerContainer: {
-            flexDirection: "row",
-            justifyContent: "center",
-            alignItems: "center",
-            marginTop: 30,
-            marginBottom: 16,
-            position: "relative",
-          },
-          settingsIcon: {
-            position: "absolute",
-            right: 0,
-            top: 0,
-            padding: 6,
-          },
-          headerTitle: {
-            color: "#E6C367",
-            fontSize: 22,
-            fontWeight: "bold",
-            marginTop: 30,
-            marginBottom: 16,
-            textAlign: "center",
-          },
-      
-          // ─── Cards ────────────────────────────────────────────────
-          cardFullWidth: {
-            backgroundColor: "#0D2B7E",
-            borderRadius: 12,
-            padding: 16,
-            alignItems: "center",
-            marginBottom: 12,
-            width: "100%",
-          },
-          twoCardsContainer: {
-            flexDirection: "row",
-            justifyContent: "space-between",
-            marginBottom: 20,
-          },
-          cardHalf: {
-            flex: 1,
-            backgroundColor: "#0D2B7E",
-            borderRadius: 12,
-            padding: 14,
-            alignItems: "center",
-            marginHorizontal: 4,
-          },
-          cardNumber: {
-            color: "#FFF",
-            fontSize: 20,
-            fontWeight: "bold",
-            marginTop: 6,
-          },
-          cardLabel: {
-            color: "#E6C367",
-            fontSize: 13,
-            marginTop: 2,
-            textAlign: "center",
-          },
-      
-          // ─── Manage Header ────────────────────────────────────────
-          manageHeader: {
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginTop: 10,
-            marginBottom: 8,
-          },
-          manageTitle: {
-            color: "#E6C367",
-            fontSize: 18,
-            fontWeight: "bold",
-          },
-          addUserButton: {
-            backgroundColor: "#E6C367",
-            paddingHorizontal: 12,
-            paddingVertical: 6,
-            borderRadius: 8,
-          },
-          addUserButtonText: {
-            color: "#001F60",
-            fontWeight: "bold",
-            fontSize: 14,
-          },
-      
-          // ─── Table ────────────────────────────────────────────────
-          tableContainer: {
-            backgroundColor: "#0D2B7E",
-            borderRadius: 12,
-            paddingHorizontal: 8,
-            paddingVertical: 4,
-            marginBottom: 20,
-          },
-          tableHeader: {
-            flexDirection: "row",
-            borderBottomWidth: 1,
-            borderBottomColor: "#142A75",
-            paddingVertical: 8,
-            marginBottom: 4,
-          },
-          tableHeaderText: { color: "#E6C367", fontWeight: "bold", fontSize: 13 },
-          tableRow: {
-            flexDirection: "row",
-            alignItems: "center",
-            paddingVertical: 10,
-            borderBottomWidth: 1,
-            borderBottomColor: "#142A75",
-          },
-          tableCell: { color: "#FFF", fontSize: 13 },
-          nameCell: { flex: 2 },
-          roleCell: { flex: 1 },
-          statusCell: { flex: 1, textAlign: "center" },
-          actionCell: { width: 30, textAlign: "center" },
-          activeStatus: { color: "#00D26A", fontWeight: "bold" },
-          inactiveStatus: { color: "#FF4D4D", fontWeight: "bold" },
-          manageButton: { width: 30, alignItems: "center" },
-      
-          // ─── Notifications / Requests ─────────────────────────────
-          notificationItem: {
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-            backgroundColor: "#0D2B7E",
-            borderRadius: 10,
-            padding: 12,
-            marginVertical: 6,
-          },
-          notificationTextContainer: { flex: 1, marginRight: 10 },
-          notificationTitle: {
-            color: "#E6C367",
-            fontWeight: "bold",
-            fontSize: 14,
-            marginBottom: 2,
-          },
-          notificationMessage: { color: "#FFF", fontSize: 13 },
-          notificationTimestamp: {
-            color: "#E6C367",
-            fontSize: 11,
-            marginTop: 2,
-            opacity: 0.8,
-          },
-          requestStatus: { fontSize: 12, fontWeight: "bold" },
-          resolved: { color: "#00D26A" },
-          ignored: { color: "#FF4D4D" },
-          pending: { color: "#FFD700" },
-      
-          // ─── Modal ────────────────────────────────────────────────
-          modalOverlay: {
-            flex: 1,
-            backgroundColor: "rgba(0,0,0,0.7)",
-            justifyContent: "center",
-            alignItems: "center",
-          },
-          modalContent: {
-            width: "85%",
-            backgroundColor: "#0D2B7E",
-            borderRadius: 14,
-            padding: 20,
-            position: "relative",
-          },
-          modalCloseIcon: { position: "absolute", top: 10, right: 10, zIndex: 1 },
-          modalName: {
-            color: "#E6C367",
-            fontSize: 20,
-            fontWeight: "bold",
-            textAlign: "center",
-            marginTop: 8,
-            marginBottom: 8,
-          },
-          modalInfo: {
-            color: "#FFF",
-            textAlign: "center",
-            fontSize: 14,
-            marginBottom: 10,
-          },
-          modalAvatar: { alignSelf: "center", marginBottom: 6 },
-          infoRow: {
-            flexDirection: "row",
-            justifyContent: "space-between",
-            marginVertical: 4,
-          },
-          infoLabel: { color: "#E6C367", fontWeight: "bold" },
-          infoValue: { color: "#FFF", flexShrink: 1, textAlign: "right" },
-          modalActions: {
-            flexDirection: "row",
-            justifyContent: "space-between",
-            marginTop: 14,
-          },
-          modalButton: {
-            flex: 1,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-            paddingVertical: 8,
-            borderRadius: 8,
-            marginHorizontal: 4,
-          },
-          modalBtnText: { color: "#FFF", fontWeight: "bold", marginLeft: 4, fontSize: 13 },
-          deleteBtn: { backgroundColor: "#FF4D4D" },
-          suspendBtn: { backgroundColor: "#FFD700" },
-          updateBtn: { backgroundColor: "#00D26A" },
-      
-          // ─── Inputs / Picker ─────────────────────────────────────
-          input: {
-            backgroundColor: "#142A75",
-            color: "#FFF",
-            borderRadius: 8,
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-            marginVertical: 5,
-          },
-          pickerContainer: {
-            backgroundColor: "#142A75",
-            borderRadius: 8,
-            marginVertical: 5,
-          },
-          picker: {
-            color: "#FFF",
-            width: "100%",
-          },
-      
-          // ─── Buttons ─────────────────────────────────────────────
-          submitButton: {
-            backgroundColor: "#E6C367",
-            paddingVertical: 10,
-            borderRadius: 8,
-            marginTop: 8,
-          },
-          submitButtonText: {
-            color: "#001F60",
-            fontWeight: "bold",
-            textAlign: "center",
-          },
-      
-          // ─── Update Modal Inputs ────────────────────────────────
-          updateInput: {
-            backgroundColor: "#142A75",
-            color: "#FFF",
-            borderRadius: 8,
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-            marginVertical: 5,
-          },
-    });
+// ───────── Styles ─────────
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: "#001F60" },
+  scrollContainer: { padding: 16, paddingBottom: 40 },
+  headerContainer: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    marginTop: 30,
+    marginBottom: 16,
+    position: "relative",
+  },
+  settingsIcon: { position: "absolute", right: 0, top: 0, padding: 6 },
+  headerTitle: { color: "#E6C367", fontSize: 22, fontWeight: "bold" },
 
+  cardFullWidth: {
+    backgroundColor: "#0D2B7E",
+    borderRadius: 12,
+    padding: 16,
+    alignItems: "center",
+    marginBottom: 12,
+    width: "100%",
+  },
+  twoCardsContainer: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 20,
+  },
+  cardHalf: {
+    flex: 1,
+    backgroundColor: "#0D2B7E",
+    borderRadius: 12,
+    padding: 12,
+    alignItems: "center",
+    marginHorizontal: 5,
+  },
+  cardNumber: { color: "#FFF", fontSize: 22, fontWeight: "bold" },
+  cardLabel: { color: "#E6C367", fontSize: 14, marginTop: 4 },
+
+  manageHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  manageTitle: { color: "#E6C367", fontSize: 20, fontWeight: "bold" },
+  addUserButton: {
+    backgroundColor: "#E6C367",
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  addUserButtonText: { color: "#001F60", fontWeight: "bold" },
+
+  tableContainer: {
+    backgroundColor: "#0D2B7E",
+    borderRadius: 12,
+    padding: 8,
+    marginBottom: 20,
+  },
+  tableHeader: {
+    flexDirection: "row",
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: "#E6C367",
+  },
+  tableHeaderText: { color: "#E6C367", fontWeight: "bold" },
+  tableRow: {
+    flexDirection: "row",
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: "#0A1A3C",
+    alignItems: "center",
+  },
+  tableCell: { color: "#FFF" },
+  nameCell: { flex: 2, paddingLeft: 4 },
+  roleCell: { flex: 1, textAlign: "center" },
+  statusCell: { flex: 1, textAlign: "center" },
+  actionCell: { flex: 1, textAlign: "center" },
+  manageButton: { paddingHorizontal: 6 },
+
+  activeStatus: { color: "#00D26A", fontWeight: "bold" },
+  inactiveStatus: { color: "#FF4D4D", fontWeight: "bold" },
+
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.75)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  modalContent: {
+    width: "90%",
+    backgroundColor: "#001F60",
+    borderRadius: 12,
+    padding: 16,
+  },
+  modalCloseIcon: { position: "absolute", right: 12, top: 12 },
+  modalName: {
+    color: "#E6C367",
+    fontSize: 20,
+    fontWeight: "bold",
+    textAlign: "center",
+    marginBottom: 12,
+  },
+
+  infoRow: { flexDirection: "row", marginBottom: 5 },
+  infoLabel: { color: "#E6C367", width: 80 },
+  infoValue: { color: "#FFF", flex: 1 },
+
+  modalActions: {
+    flexDirection: "row",
+    justifyContent: "space-around",
+    marginTop: 12,
+  },
+  modalButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    marginVertical: 4,
+  },
+  modalBtnText: { color: "#FFF", marginLeft: 6, fontWeight: "bold" },
+  deleteBtn: { backgroundColor: "#FF4D4D" },
+  suspendBtn: { backgroundColor: "#FFA500" },
+  updateBtn: { backgroundColor: "#00D26A" },
+
+  input: {
+    backgroundColor: "#0D2B7E",
+    color: "#FFF",
+    marginBottom: 10,
+    borderRadius: 6,
+    padding: 10,
+  },
+  pickerContainer: {
+    backgroundColor: "#0D2B7E",
+    borderRadius: 6,
+    marginBottom: 10,
+  },
+  picker: { color: "#FFF", height: 50 },
+  submitButton: {
+    backgroundColor: "#E6C367",
+    padding: 12,
+    borderRadius: 6,
+    alignItems: "center",
+    marginTop: 8,
+  },
+  submitButtonText: { color: "#001F60", fontWeight: "bold" },
+  
+  // Notifications / Requests
+  notificationItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#0D2B7E",
+    borderRadius: 10,
+    padding: 12,
+    marginVertical: 6,
+  },
+  notificationTextContainer: { flex: 1, marginRight: 10 },
+  notificationTitle: {
+    color: "#E6C367",
+    fontWeight: "bold",
+    fontSize: 14,
+    marginBottom: 2,
+  },
+  notificationMessage: { color: "#FFF", fontSize: 13 },
+  notificationTimestamp: {
+    color: "#E6C367",
+    fontSize: 11,
+    marginTop: 2,
+    opacity: 0.8,
+  },
+  requestStatus: { fontSize: 12, fontWeight: "bold" },
+  resolved: { color: "#00D26A" },
+  ignored: { color: "#FF4D4D" },
+  pending: { color: "#FFD700" },
+});

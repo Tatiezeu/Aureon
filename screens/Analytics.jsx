@@ -32,7 +32,7 @@ const months = [
 const years = Array.from({ length: 2050 - 2023 + 1 }, (_, i) => 2023 + i);
 const tabs = ["Weekly", "Monthly", "Yearly"];
 
-const API_BASE = "http://192.168.0.122:8000/api/reports";
+const API_BASE = "http://172.20.10.2:8000/api/reports";
 
 export default function Analytics() {
   const [selectedPeriod, setSelectedPeriod] = useState("Monthly");

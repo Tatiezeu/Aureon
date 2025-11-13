@@ -37,7 +37,7 @@ export default function Settings({ navigation }) {
   const [profileImage, setProfileImage] = useState(null);
   const [fullName, setFullName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
   const [language, setLanguage] = useState("EN");
   const [themeMode, setThemeMode] = useState("Light");
   const [loading, setLoading] = useState(false);
@@ -48,7 +48,7 @@ export default function Settings({ navigation }) {
   const [switchMenuVisible, setSwitchMenuVisible] = useState(false);
   const [confirmModalVisible, setConfirmModalVisible] = useState(false);
 
-  const BASE_URL = "http://192.168.0.122:8000";
+  const BASE_URL = "http://172.20.10.2:8000";
 
   const colors = useMemo(() => {
     return themeMode === "Dark"
@@ -112,6 +112,9 @@ export default function Settings({ navigation }) {
         
         setFullName(user.username || "");
         setPhoneNumber(user.phone || "");
+        setEmail(user.email || "");
+
+        
         if (user.profile_picture) {
           // Ensure the full URL is used for profile picture
           const fullImageUrl = user.profile_picture.startsWith('http') 
@@ -183,12 +186,6 @@ export default function Settings({ navigation }) {
       formData.append("username", fullName);
       formData.append("phone", phoneNumber);
       
-      // Only append password if it's not empty
-      if (password && password.trim() !== "") {
-        console.log("Updating password");
-        formData.append("password", password);
-      }
-
       // Handle profile picture upload - FIXED
       if (profileImage && !profileImage.startsWith("http")) {
         console.log("Uploading new profile picture");
@@ -233,9 +230,7 @@ export default function Settings({ navigation }) {
         t("Profile updated successfully!", "Profil mis à jour avec succès !")
       );
       
-      // Clear password field after successful update
-      setPassword("");
-      
+    
     } catch (error) {
       console.log("Profile update error:", error);
       console.log("Error response:", error.response?.data);
@@ -297,10 +292,45 @@ export default function Settings({ navigation }) {
     setConfirmModalVisible(true);
   };
 
-  const confirmSwitch = () => {
+  const confirmSwitch = async () => {
+  try {
     setConfirmModalVisible(false);
-    alert("Request sent successfully for treatment");
-  };
+    const token = await getToken();
+
+    if (!token) {
+      Alert.alert("Error", "You must be logged in.");
+      return;
+    }
+
+    console.log("Sending switch request with token:", token.substring(0, 20) + "...");
+
+    const response = await axios.post(
+      `${BASE_URL}/api/switch-requests/create/`,
+      {
+        requested_role: "director",
+        message: "I want to switch to director",
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+      }
+    );
+
+    console.log("Switch request response:", response.data);
+    Alert.alert("Success", "Switch request sent successfully");
+
+  } catch (error) {
+    console.log("Switch request error:", error.response?.data || error.message);
+    Alert.alert(
+      "Error",
+      error.response?.data?.detail || "Failed to send switch request"
+    );
+  }
+};
+
 
   if (profileLoading) {
     return (
@@ -410,11 +440,11 @@ export default function Settings({ navigation }) {
               keyboardType="phone-pad"
             />
           </View>
-
-          {/* Password */}
+          
+          {/* Email */}
           <View style={styles.field}>
             <Text style={[styles.label, { color: colors.text }]}>
-              {t("Password", "Mot de passe")}
+              {t("Email", "Email")}
             </Text>
             <TextInput
               style={[
@@ -423,17 +453,13 @@ export default function Settings({ navigation }) {
                   borderColor: colors.border,
                   color: colors.text,
                   backgroundColor: colors.card,
+                  opacity: 0.6, // make it visually uneditable
                 },
               ]}
-              placeholder={t("Enter new password", "Nouveau mot de passe")}
-              placeholderTextColor={colors.text + "80"}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
+              value={email}
+              editable={false}  // ✅ prevents editing
+              selectTextOnFocus={false}
             />
-            <Text style={[styles.hint, { color: colors.text + "80" }]}>
-              {t("Leave empty to keep current password", "Laissez vide pour garder le mot de passe actuel")}
-            </Text>
           </View>
 
           {/* Language */}

@@ -1,3 +1,4 @@
+// screens/OTPScreen.jsx
 import React, { useEffect, useRef, useState } from "react";
 import {
   View,
@@ -16,12 +17,12 @@ import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import axios from "axios";
 
-const BASE_URL = "http://192.168.0.122:8000";
+const BASE_URL = "http://172.20.10.2:8000";
 
 const OTPScreen = () => {
   const navigation = useNavigation();
   const route = useRoute();
-  const { email, phoneNumber } = route.params || {};
+  const { email, phoneNumber, role } = route.params || {};
 
   // Store digits as array for UI
   const [code, setCode] = useState(["", "", "", ""]);
@@ -56,15 +57,12 @@ const OTPScreen = () => {
   // To mirror deletion behavior: when user clears hidden input fully, clear boxes
   const onHiddenKeyPress = ({ nativeEvent }) => {
     if (nativeEvent.key === "Backspace") {
-      // If hidden input already empty -> clear all boxes
-      // Attempt to read last native text if available
       const currentVal =
         (hiddenInputRef.current && hiddenInputRef.current._lastNativeText) || "";
       const lastText = currentVal ?? code.join("");
       if (!lastText || lastText.length === 0) {
         setCode(["", "", "", ""]);
       }
-      // Otherwise onChange will handle reduced value
     }
   };
 
@@ -117,9 +115,16 @@ const OTPScreen = () => {
       const data = verifyResponse.data;
 
       if (verifyResponse.status === 200 && data.verified) {
-        Alert.alert("Success", "Email verified successfully!", [
-          { text: "OK", onPress: () => navigation.replace("Home") },
-        ]);
+        // Redirect based on role
+        if (role === "admin") {
+          navigation.replace("User");
+        } else if (role === "accountant" || role === "director") {
+          navigation.replace("Home");
+        } else {
+          // Default fallback
+          navigation.replace("Home");
+        }
+        Alert.alert("Success", "Email verified successfully!");
       } else {
         Alert.alert("Invalid Code", data.message || "The code is incorrect or expired.");
       }
@@ -287,14 +292,12 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   infoText: { fontSize: 14, color: "#fff", textAlign: "center", marginBottom: 20 },
-  // Hidden input placed off-screen but still focusable; don't set opacity:0 on Android autofill
   hiddenInput: {
     position: "absolute",
     width: 1,
     height: 1,
     top: -1000,
     left: -1000,
-    // keep it accessible to autofill engines
   },
   otpWrapper: {
     flexDirection: "row",

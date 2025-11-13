@@ -15,8 +15,8 @@ import { useNavigation } from "@react-navigation/native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import axios from "axios";
 
-const BASE_URL = "http://192.168.0.122:8000/api";
-const PASSWORD_RESET_URL = "http://192.168.0.122:8000/password-reset/forgot-password/";
+const BASE_URL = "http://172.20.10.2:8000/api";
+const PASSWORD_RESET_URL = "http://172.20.10.2:8000/password-reset/forgot-password/";
 
 const Login = () => {
   const navigation = useNavigation();
@@ -45,6 +45,9 @@ const Login = () => {
       await AsyncStorage.setItem("refresh_token", data.refresh);
       await AsyncStorage.setItem("user", JSON.stringify(data.user));
 
+      // Extract role from user data and pass it to OTP screen
+      const role = data.user.role || "";
+
       // Trigger OTP email after login
       await axios.post(
         `${BASE_URL.replace("/api", "")}/email-verification/send-login-code/`,
@@ -57,6 +60,7 @@ const Login = () => {
       navigation.navigate("OTPScreen", {
         phoneNumber: "+237676612597",
         email: email,
+        role: role, // pass role here
       });
     } catch (error) {
       console.error("Login error:", error.response?.data || error.message);
